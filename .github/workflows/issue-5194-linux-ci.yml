@@ -1,0 +1,50 @@
+name: MapLibre Native 5194 Linux C++ and render
+on:
+  push:
+    branches:
+      - experiment/issue-5194-linux-ci
+    paths:
+      - .github/workflows/issue-5194-linux-ci.yml
+permissions:
+  contents: read
+jobs:
+  linux-opengl:
+    if: github.repository == 'tajmaker/maplibre-native'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 110
+    env:
+      EXPECTED_SHA: 6e38110363b85fde5dd02332fca73afecb5bf958
+      EGL_PLATFORM: surfaceless
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6e38110363b85fde5dd02332fca73afecb5bf958
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify exact source SHA
+        run: |
+          actual="$(git rev-parse HEAD)"
+          printf 'Source commit: %s\n' "$actual"
+          test "$actual" = "$EXPECTED_SHA"
+          test -f metrics/linux-opengl.json
+      - name: Install official Linux dependencies
+        run: |
+          .github/scripts/install-linux-deps
+          sudo apt-get install -y --no-install-recommends clang ninja-build xvfb xauth libgl1-mesa-dri
+      - name: Configure Linux OpenGL
+        run: |
+          cmake --preset linux-opengl \
+            -DCMAKE_CXX_COMPILER_LAUNCHER:STRING= \
+            '-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG' \
+            '-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG' \
+            -DMLN_WITH_PLUGINS=OFF
+      - name: Build C++ and render runners
+        id: build
+        run: cmake --build build-linux-opengl --parallel 3 --target mbgl-test-runner mbgl-render-test-runner
+      - name: Run complete C++ suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: xvfb-run -a build-linux-opengl/mbgl-test-runner
+      - name: Run Linux OpenGL render manifest
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: xvfb-run -a build-linux-opengl/mbgl-render-test-runner --manifestPath=metrics/linux-opengl.json
