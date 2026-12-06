@@ -1,0 +1,98 @@
+name: MapLibre Native 5203 Android vector-tile idle
+on:
+  push:
+    branches: [experiment/issue-5203-android-idle-ci]
+    paths: [.github/workflows/maplibre-native-5203-android-idle.yml]
+permissions:
+  contents: read
+jobs:
+  android-idle:
+    if: github.repository == 'tajmaker/maplibre-native'
+    timeout-minutes: 85
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [upstream, candidate]
+    env:
+      BUILDTYPE: Debug
+      IS_LOCAL_DEVELOPMENT: 'false'
+      MLN_ANDROID_STL: c++_static
+      VERSION_UNDER_TEST: ${{ matrix.version }}
+    steps:
+      - name: Check out diagnostic and patch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: ci
+          persist-credentials: false
+      - name: Check out exact source and dependencies
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          repository: maplibre/maplibre-native
+          ref: 730aab57e00d483f87a1b25c89fc46f35f3c5d0f
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify exact source tree then install identical diagnostic
+        working-directory: source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 730aab57e00d483f87a1b25c89fc46f35f3c5d0f
+          expect=691e942a469b2de51a559a665a67b336470be05d
+          if [[ "$VERSION_UNDER_TEST" == candidate ]]; then
+            patch="$GITHUB_WORKSPACE/ci/review/maplibre-native-5203-candidate.patch"
+            printf '%s  %s\n' 27c4c6c90cb1f1d7eb2efc88e63ddb65b8ba92f900e6e2e14d2d4bdfde6b02ae "$patch" | sha256sum -c
+            git apply --index "$patch"
+            git diff --cached --check
+            expect=ea86d920abcecc54015987d635602cc492c88d91
+          fi
+          tree="$(git write-tree)"
+          echo "Source tree ($VERSION_UNDER_TEST): $tree"
+          test "$tree" = "$expect"
+          diag="$GITHUB_WORKSPACE/ci/review/RevalidatedEmptyTileTest.kt"
+          printf '%s  %s\n' 5f693a71228a7b689af7e9fbab2f5919e0216f23d289d20680a4835c35299efa "$diag" | sha256sum -c
+          cp "$diag" platform/android/MapLibreAndroidTestApp/src/androidTest/java/org/maplibre/android/maps/
+      - uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: source/.nvmrc
+      - name: Generate project Android bindings
+        working-directory: source
+        run: |
+          npm ci --ignore-scripts
+          node platform/android/scripts/generate-style-code.mjs
+      - name: Enable the standard runner emulator and install SDK packages
+        working-directory: source/platform/android
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sdkmanager 'platforms;android-34' 'platforms;android-35' 'ndk;28.2.13676358'
+          echo "cmake.dir=$(dirname "$(dirname "$(command -v cmake)")")" >> local.properties
+      - name: Build source SDK, app and test APKs for x86_64
+        working-directory: source/platform/android
+        run: |
+          ./gradlew --no-daemon --max-workers=3 -Pmaplibre.abis=x86_64 -PtestBuildType=debug :MapLibreAndroidTestApp:assembleOpenglDebug :MapLibreAndroidTestApp:assembleOpenglDebugAndroidTest
+      - name: Execute only the vector-tile map-idle scenario
+        uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: bash "$GITHUB_WORKSPACE/ci/review/maplibre-native-5203-android.sh"
+      - name: Save Gradle, Android and JUnit diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: maplibre-5203-android-${{ matrix.version }}
+          if-no-files-found: warn
+          path: |
+            diagnostics/*
+            source/platform/android/MapLibreAndroidTestApp/build/outputs/androidTest-results/**/*.xml
