@@ -72,7 +72,10 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           test -r /dev/kvm && test -w /dev/kvm
-          sdkmanager 'platforms;android-34' 'platforms;android-35' 'ndk;28.2.13676358'
+          sdkmanager="${ANDROID_HOME:?ANDROID_HOME is missing}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --version
+          "$sdkmanager" --install 'platforms;android-34' 'platforms;android-35' 'ndk;28.2.13676358'
           echo "cmake.dir=$(dirname "$(dirname "$(command -v cmake)")")" >> local.properties
       - name: Build source SDK, app and test APKs for x86_64
         working-directory: source/platform/android
