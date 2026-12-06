@@ -1,0 +1,66 @@
+name: MapLibre Native 5203 focused C++ tile revalidation
+on:
+  push:
+    branches: [experiment/issue-5203-native-tileloader-ci]
+    paths: [.github/workflows/issue-5203-native-tileloader-ci.yml]
+permissions:
+  contents: read
+jobs:
+  tile-loader:
+    if: github.repository == 'tajmaker/maplibre-native'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 85
+    env:
+      EGL_PLATFORM: surfaceless
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    defaults:
+      run:
+        shell: bash
+        working-directory: source
+    steps:
+      - name: Check out CI patch only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: ci
+          persist-credentials: false
+      - name: Check out exact public upstream
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: maplibre/maplibre-native
+          ref: 730aab57e00d483f87a1b25c89fc46f35f3c5d0f
+          submodules: recursive
+          path: source
+          persist-credentials: false
+      - name: Verify the exact source and candidate tree
+        run: |
+          actual="$(git rev-parse HEAD)"
+          printf 'Upstream commit: %s\n' "$actual"
+          test "$actual" = '730aab57e00d483f87a1b25c89fc46f35f3c5d0f'
+          patch="$GITHUB_WORKSPACE/ci/review/maplibre-native-5203-candidate.patch"
+          printf '%s  %s\n' '27c4c6c90cb1f1d7eb2efc88e63ddb65b8ba92f900e6e2e14d2d4bdfde6b02ae' "$patch" | sha256sum -c
+          git apply --index "$patch"
+          git diff --cached --check
+          tree="$(git write-tree)"
+          printf 'Candidate tree: %s\n' "$tree"
+          test "$tree" = 'ea86d920abcecc54015987d635602cc492c88d91'
+      - name: Install project Linux dependencies
+        run: |
+          .github/scripts/install-linux-deps
+          sudo apt-get install -y --no-install-recommends clang ninja-build xvfb xauth libgl1-mesa-dri
+      - name: Configure Linux OpenGL
+        run: |
+          cmake --preset linux-opengl \
+            -DCMAKE_CXX_COMPILER_LAUNCHER:STRING= \
+            '-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG' \
+            '-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG' \
+            -DMLN_WITH_PLUGINS=OFF
+      - name: Build the actual MapLibre C++ test runner
+        run: cmake --build build-linux-opengl --parallel 3 --target mbgl-test-runner
+      - name: Verify TileLoader and raster tile behavior
+        run: |
+          set -o pipefail
+          output="$RUNNER_TEMP/issue-5203-cpp.log"
+          xvfb-run -a build-linux-opengl/mbgl-test-runner --gtest_filter='TileLoader.*:RasterTile.*' | tee "$output"
+          for case in RevalidateExpiredNoContent ColdNotModifiedDoesNotInstallEmptyTile RevalidateAlreadyUsableNoContent RevalidationWithNewDataClearsPriorNoContent; do
+            grep -E "^\[ *OK *\] TileLoader\.${case} " "$output"
+          done
