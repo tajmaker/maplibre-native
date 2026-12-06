@@ -1,0 +1,81 @@
+name: MapLibre Native 5004 MSVC 14.52 compiler baseline
+on:
+  push:
+    branches: [experiment/issue-5004-msvc-1452-ci]
+    paths: [.github/workflows/maplibre-native-5004-msvc-1452.yml]
+permissions:
+  contents: read
+jobs:
+  compile-baseline:
+    if: github.repository == 'tajmaker/maplibre-native'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    steps:
+      - name: Enable long checkout paths
+        shell: pwsh
+        run: git config --global core.longpaths true
+      - name: Check out clean public upstream
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          repository: maplibre/maplibre-native
+          ref: 730aab57e00d483f87a1b25c89fc46f35f3c5d0f
+          persist-credentials: false
+      - name: Verify base and fetch its pinned header libraries
+        working-directory: source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (git rev-parse HEAD).Trim()
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          Write-Host "Source commit=$commit tree=$tree"
+          if ($commit -ne '730aab57e00d483f87a1b25c89fc46f35f3c5d0f' -or $tree -ne '691e942a469b2de51a559a665a67b336470be05d') { throw 'Wrong source tree' }
+          git submodule update --init --depth=1 --recursive vendor/maplibre-native-base
+          if ($LASTEXITCODE -ne 0) { throw 'Could not get pinned header libraries' }
+          git submodule status --recursive vendor/maplibre-native-base
+      - name: Select MSVC
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - name: Compile real Literal and rendering_stats with the reported compiler series
+        working-directory: source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          Write-Host "VC toolset: $env:VCToolsVersion"
+          Get-Command cl.exe | Select-Object -ExpandProperty Source
+          if ($env:VCToolsVersion -notmatch '^14[.]52[.]') { throw 'MSVC 14.52 is not the runner default; no comparison' }
+          $out = Join-Path $env:GITHUB_WORKSPACE diagnostics
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $deps = 'vendor/maplibre-native-base/deps'
+          $includes = @('include', 'src', 'vendor/maplibre-native-base/include')
+          $includes += @(Get-ChildItem $deps -Recurse -Directory -Filter include | ForEach-Object FullName)
+          $flags = @('/nologo','/std:c++20','/EHsc','/permissive-','/Zc:__cplusplus','/DNOMINMAX','/D_USE_MATH_DEFINES','/c')
+          $flags += @($includes | Where-Object { Test-Path $_ } | ForEach-Object { '/I' + $_ })
+          $probe = Join-Path $out probe.cpp
+          @'
+          #include <mln/style/expression/literal.hpp>
+          using namespace mln::style::expression;
+          EvaluationResult evaluateValue(const Value& value) { return value; }
+          EvaluationResult evaluateLiteral(const Literal& value) { return value.evaluate(EvaluationContext{}); }
+          EvaluationResult evaluateError() { return EvaluationError{"probe"}; }
+          '@ | Set-Content -Encoding utf8 $probe
+          $failed = $false
+          foreach ($entry in @(@{Name='literal';File=$probe}, @{Name='rendering_stats';File='src/mln/gfx/rendering_stats.cpp'})) {
+            $log = Join-Path $out ($entry.Name + '.log')
+            $obj = Join-Path $out ($entry.Name + '.obj')
+            & cl.exe /Bv @flags "/Fo$obj" $entry.File 2>&1 | Tee-Object -FilePath $log
+            $result = $LASTEXITCODE
+            $ice = Select-String -Path $log -Pattern '\bC1001\b'
+            Write-Host "RESULT $($entry.Name) cl_exit=$result C1001=$([bool]$ice)"
+            if ($result -ne 0 -or !(Test-Path $obj)) { $failed = $true }
+          }
+          if ($failed) { throw 'Compile did not pass; classifying actual diagnostics is required' }
+      - name: Save exact compiler diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: maplibre-5004-msvc-compile
+          if-no-files-found: warn
+          path: diagnostics/*.log
