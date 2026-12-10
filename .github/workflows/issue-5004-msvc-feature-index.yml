@@ -1,0 +1,118 @@
+name: MapLibre 5004 feature_index.cpp on MSVC 14.52
+on:
+  push:
+    branches: [experiment/issue-5004-msvc-feature-index]
+    paths: [.github/workflows/issue-5004-msvc-feature-index.yml]
+permissions:
+  contents: read
+jobs:
+  actual-tu:
+    if: github.repository == 'tajmaker/maplibre-native' && github.ref == 'refs/heads/experiment/issue-5004-msvc-feature-index'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: '1'
+    steps:
+      - name: Fetch exact public upstream and pinned submodules
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          function GitChecked {
+            & git @args
+            if ($LASTEXITCODE -ne 0) { throw 'PREREQUISITE: Git command failed' }
+          }
+          GitChecked init .
+          GitChecked config core.longpaths true
+          GitChecked config credential.helper ''
+          GitChecked -c credential.helper= fetch --no-tags --depth=1 https://github.com/maplibre/maplibre-native.git 63df120cc539f81e0af63c0c30124408862e0283
+          GitChecked checkout --detach FETCH_HEAD
+          GitChecked -c credential.helper= submodule update --init --recursive --depth=1 --jobs 6
+      - name: Verify pinned sources
+        run: |
+          if ((git rev-parse HEAD) -ne '63df120cc539f81e0af63c0c30124408862e0283') { throw 'SOURCE_MISMATCH' }
+          if ((git rev-parse 'HEAD^{tree}') -ne 'fa51a5cbbe5df503baca1457ef6c307063761cb2') { throw 'TREE_MISMATCH' }
+          $status = git submodule status --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'SUBMODULE_STATUS_FAILED' }
+          $status | Write-Host
+          if ($status -match '^[-+U]') { throw 'SUBMODULE_MISMATCH' }
+          if (!(Test-Path vendor/rapidjson/include/rapidjson/writer.h)) { throw 'PREREQUISITE: rapidjson' }
+      - name: Reconstruct and verify exact local candidate
+        run: |
+          $patch = Join-Path $env:RUNNER_TEMP 'maplibre-5004.patch'
+          $commit = Join-Path $env:RUNNER_TEMP 'maplibre-5004.commit'
+          [IO.File]::WriteAllBytes($patch, [Convert]::FromBase64String('ZGlmZiAtLWdpdCBhL2luY2x1ZGUvbWxuL3N0eWxlL2V4cHJlc3Npb24vZXhwcmVzc2lvbi5ocHAgYi9pbmNsdWRlL21sbi9zdHlsZS9leHByZXNzaW9uL2V4cHJlc3Npb24uaHBwCmluZGV4IDRlYTU3YTkuLjM3MTdjZTEgMTAwNjQ0Ci0tLSBhL2luY2x1ZGUvbWxuL3N0eWxlL2V4cHJlc3Npb24vZXhwcmVzc2lvbi5ocHAKKysrIGIvaW5jbHVkZS9tbG4vc3R5bGUvZXhwcmVzc2lvbi9leHByZXNzaW9uLmhwcApAQCAtMTA5LDcgKzEwOSwxNCBAQCBwdWJsaWM6CiB0ZW1wbGF0ZSA8dHlwZW5hbWUgVD4KIGNsYXNzIFJlc3VsdCA6IHByaXZhdGUgdmFyaWFudDxFdmFsdWF0aW9uRXJyb3IsIFQ+IHsKIHB1YmxpYzoKKyNpZiBkZWZpbmVkKF9NU0NfVkVSKSAmJiBfTVNDX1ZFUiA9PSAxOTUyICYmICFkZWZpbmVkKF9fY2xhbmdfXykKKyAgICAvLyBNU1ZDIDE5LjUyIGNhbiBJQ0Ugd2hlbiBFdmFsdWF0aW9uUmVzdWx0IGluaGVyaXRzIHRoZXNlIGNvbnN0cnVjdG9ycyAoIzUwMDQpLgorICAgIC8vIFByZXNlcnZlIHRoZSBiYXNlIHZhcmlhbnQncyBub24tdGVtcGxhdGUgbm8taW5pdCBjb25zdHJ1Y3Rvci4KKyAgICBSZXN1bHQobWFwYm94Ojp1dGlsOjpub19pbml0IHRhZykgbm9leGNlcHQKKyAgICAgICAgOiB2YXJpYW50PEV2YWx1YXRpb25FcnJvciwgVD4odGFnKSB7fQorI2Vsc2UKICAgICB1c2luZyB2YXJpYW50PEV2YWx1YXRpb25FcnJvciwgVD46OnZhcmlhbnQ7CisjZW5kaWYKICAgICB1c2luZyBWYWx1ZSA9IFQ7CiAgICAgdXNpbmcgVmFyaWFudCA9IHZhcmlhbnQ8RXZhbHVhdGlvbkVycm9yLCBUPjsKIAo='))
+          [IO.File]::WriteAllBytes($commit, [Convert]::FromBase64String('dHJlZSBjODJlZTY4MzYyZDVlM2YwZGNjY2Y5ZmY2Njg4NjhiNjk0NWMzOTRkCnBhcmVudCA2M2RmMTIwY2M1MzlmODFlMGFmNjNjMGMzMDEyNDQwODg2MmUwMjgzCmF1dGhvciBMb2NhbCBjb21wYXRpYmlsaXR5IGRyYWZ0IDxkcmFmdEBpbnZhbGlkLmV4YW1wbGU+IDE3OTY5MzAxNTcgKzA1MDAKY29tbWl0dGVyIExvY2FsIGNvbXBhdGliaWxpdHkgZHJhZnQgPGRyYWZ0QGludmFsaWQuZXhhbXBsZT4gMTc5NjkzMDE1NyArMDUwMAoKV29yayBhcm91bmQgTVNWQyAxOS41MiBpbmhlcml0ZWQgdmFyaWFudCBjb25zdHJ1Y3RvciBJQ0UK'))
+          git apply --check --index $patch
+          if ($LASTEXITCODE -ne 0) { throw 'CANDIDATE_PATCH_CHECK_FAILED' }
+          git apply --index $patch
+          if ($LASTEXITCODE -ne 0) { throw 'CANDIDATE_PATCH_FAILED' }
+          $tree = git write-tree
+          if ($LASTEXITCODE -ne 0 -or $tree -ne 'c82ee68362d5e3f0dcccf9ff668868b6945c394d') { throw 'CANDIDATE_TREE_MISMATCH' }
+          $actual = git hash-object -t commit -w $commit
+          if ($LASTEXITCODE -ne 0 -or $actual -ne 'f5a94d387a5a0be49cbe50d4986985e431a4d036') { throw 'CANDIDATE_COMMIT_MISMATCH' }
+          git checkout --detach $actual
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $actual -or (git rev-parse 'HEAD^{tree}') -ne $tree) { throw 'CANDIDATE_CHECKOUT_MISMATCH' }
+          if (git status --porcelain --untracked-files=no) { throw 'CANDIDATE_CHECKOUT_DIRTY' }
+          Write-Host "CANDIDATE_SHA=$actual SOURCE_TREE=$tree"
+      - name: Locate exact compiler
+        id: locate
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $roots = & $vswhere -all -products '*' -property installationPath
+          foreach ($root in $roots) {
+            Get-ChildItem "$root\VC\Tools\MSVC" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+            $cl = "$root\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\cl.exe"
+            if (Test-Path $cl) {
+              $version = (Get-Item $cl).VersionInfo.FileVersion
+              Write-Host "$cl : $version"
+              if ($version -match '^19\.52\.37029\.0(?:\s|$)') {
+                "vsroot=$root" >> $env:GITHUB_OUTPUT
+                return
+              }
+            }
+          }
+          throw 'EXACT_COMPILER_UNAVAILABLE'
+      - name: Configure x64 environment and build actual object
+        env:
+          VSROOT: ${{ steps.locate.outputs.vsroot }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cmd = 'call "' + $env:VSROOT + '\VC\Auxiliary\Build\vcvarsall.bat" x64 -vcvars_ver=14.52.37025 && set'
+          $vars = & cmd.exe /d /c $cmd
+          if ($LASTEXITCODE -ne 0) { throw 'PREREQUISITE: vcvarsall' }
+          foreach ($line in $vars) {
+            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
+          }
+          $cl = (Get-Command cl.exe).Source
+          $version = (Get-Item $cl).VersionInfo.FileVersion
+          Write-Host "CL=$cl VERSION=$version VCToolsVersion=$env:VCToolsVersion"
+          $PSNativeCommandUseErrorActionPreference = $false
+          & cl.exe /Bv 2>&1 | Out-Host
+          if ($version -notmatch '^19\.52\.37029\.0(?:\s|$)' -or $env:VCToolsVersion -ne '14.52.37025') { throw 'EXACT_COMPILER_UNAVAILABLE' }
+          Push-Location
+          try {
+            & ./platform/windows/Get-VendorPackages.ps1 -Triplet x64-windows -Renderer OpenGL -With-ICU
+            if ($LASTEXITCODE -ne 0) { throw 'PREREQUISITE: vendor packages' }
+          } finally { Pop-Location }
+          cmake --version
+          cmake --preset windows-opengl -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'PREREQUISITE: CMake configure' }
+          $build = 'build-windows-opengl'
+          $entries = @(Get-Content "$build/compile_commands.json" -Raw | ConvertFrom-Json | Where-Object { $_.file -match '[/\\]src[/\\]mln[/\\]geometry[/\\]feature_index\.cpp$' })
+          if ($entries.Count -ne 1) { throw 'PREREQUISITE: expected unique actual compile command' }
+          $entries[0] | ConvertTo-Json -Depth 5 | Write-Host
+          $targets = @(ninja -C $build -t targets all | Where-Object { $_ -match 'CMakeFiles[/\\]mbgl-core\.dir[/\\].*[/\\]feature_index\.cpp\.obj:' })
+          if ($LASTEXITCODE -ne 0 -or $targets.Count -ne 1) { throw 'PREREQUISITE: expected unique Ninja object target' }
+          $target = ($targets[0] -split ': ', 2)[0]
+          Write-Host "ACTUAL_OBJECT_TARGET=$target"
+          $output = & ninja -C $build -v $target 2>&1
+          $code = $LASTEXITCODE
+          $output | Out-Host
+          if ($code -eq 0 -and (Test-Path (Join-Path $build $target))) { Write-Host 'FEATURE_INDEX_TU_COMPILED'; return }
+          if (($output -join "`n") -match '(?im)feature_index\.cpp.*|C1001') {
+            if (($output -join "`n") -match 'C1001') { throw 'C1001_OBSERVED: inspect FAILED target and compiler command to attribute to actual TU, not a prerequisite' }
+          }
+          throw 'PREREQUISITE_OR_OTHER_COMPILATION_FAILURE: inspect log'
