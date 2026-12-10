@@ -1,0 +1,69 @@
+name: MapLibre Native 5186 vector image regression observation
+on:
+  push:
+    branches: [experiment/issue-5186-vector-image-red]
+    paths: [.github/workflows/issue-5186-vector-image-red.yml]
+permissions:
+  contents: read
+jobs:
+  native-observation:
+    if: github.repository == 'tajmaker/maplibre-native'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 85
+    env:
+      EGL_PLATFORM: surfaceless
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    defaults:
+      run:
+        shell: bash
+        working-directory: source
+    steps:
+      - name: Check out exact public upstream
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: maplibre/maplibre-native
+          ref: 63df120cc539f81e0af63c0c30124408862e0283
+          submodules: recursive
+          path: source
+          persist-credentials: false
+      - name: Verify exact upstream plus test-only overlay
+        run: |
+          test "$(git rev-parse HEAD)" = '63df120cc539f81e0af63c0c30124408862e0283'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'fa51a5cbbe5df503baca1457ef6c307063761cb2'
+          patch="$RUNNER_TEMP/issue-5186-test-only.patch"
+          printf '%s' 'ZGlmZiAtLWdpdCBhL3Rlc3QvbWFwL21hcC50ZXN0LmNwcCBiL3Rlc3QvbWFwL21hcC50ZXN0LmNwcAppbmRleCBkYzVmMTJkLi4xM2M0NTFmIDEwMDY0NAotLS0gYS90ZXN0L21hcC9tYXAudGVzdC5jcHAKKysrIGIvdGVzdC9tYXAvbWFwLnRlc3QuY3BwCkBAIC0xNTU3LDYgKzE1NTcsNTMgQEAgYXV0byBtYWtlUmVzcG9uc2UoY29uc3Qgc3RkOjpzdHJpbmcmIGZpbGUsIGJvb2wgaW5jcmVtZW50Q291bnRlciA9IGZhbHNlKSB7CiAKIH0gLy8gbmFtZXNwYWNlCiAKK1RFU1QoTWFwLCBMYXRlVmVjdG9yVGlsZUltYWdlKSB7CisgICAgZm9yIChjb25zdCBib29sIHByZWxvYWRlZCA6IHt0cnVlLCBmYWxzZX0pIHsKKyAgICAgICAgU0NPUEVEX1RSQUNFKHByZWxvYWRlZCk7CisgICAgICAgIE1hcFRlc3Q8PiB0ZXN0OworICAgICAgICB0ZXN0LmZpbGVTb3VyY2UtPnRpbGVSZXNwb25zZSA9IFtdKGNvbnN0IFJlc291cmNlJikgeworICAgICAgICAgICAgUmVzcG9uc2UgcmVzdWx0OworICAgICAgICAgICAgcmVzdWx0LmRhdGEgPSBzdGQ6Om1ha2Vfc2hhcmVkPHN0ZDo6c3RyaW5nPigKKyAgICAgICAgICAgICAgICB1dGlsOjpyZWFkX2ZpbGUoInRlc3QvZml4dHVyZXMvbWFwL2xhdGVfaW1hZ2UvY2VudGVyLm12dCIpKTsKKyAgICAgICAgICAgIHJldHVybiByZXN1bHQ7CisgICAgICAgIH07CisgICAgICAgIHRlc3QubWFwLmdldFN0eWxlKCkubG9hZEpTT04oUiIoeworICAgICAgICAgICAgInZlcnNpb24iOiA4LAorICAgICAgICAgICAgInNvdXJjZXMiOiB7InZlY3RvciI6IHsidHlwZSI6ICJ2ZWN0b3IiLCAidGlsZXMiOiBbImh0dHBzOi8vZXhhbXBsZS5jb20ve3p9L3t4fS97eX0ubXZ0Il0sICJtYXh6b29tIjogMH19LAorICAgICAgICAgICAgImxheWVycyI6IFsKKyAgICAgICAgICAgICAgICB7ImlkIjogImJhY2tncm91bmQiLCAidHlwZSI6ICJiYWNrZ3JvdW5kIiwgInBhaW50IjogeyJiYWNrZ3JvdW5kLWNvbG9yIjogIndoaXRlIn19LAorICAgICAgICAgICAgICAgIHsiaWQiOiAiaWNvbiIsICJ0eXBlIjogInN5bWJvbCIsICJzb3VyY2UiOiAidmVjdG9yIiwgInNvdXJjZS1sYXllciI6ICJwb2ludHMiLAorICAgICAgICAgICAgICAgICAibGF5b3V0IjogeyJpY29uLWltYWdlIjogIm1hcmtlciIsICJpY29uLXNpemUiOiA4LCAiaWNvbi1hbGxvdy1vdmVybGFwIjogdHJ1ZX19CisgICAgICAgICAgICBdCisgICAgICAgIH0pIik7CisgICAgICAgIHRlc3QubWFwLmp1bXBUbyhDYW1lcmFPcHRpb25zKCkud2l0aENlbnRlcihMYXRMbmd7MCwgMH0pLndpdGhab29tKDApKTsKKyAgICAgICAgY29uc3QgYXV0byBhZGRJbWFnZSA9IFsmXShjb25zdCBzdGQ6OnN0cmluZyYgaWQpIHsKKyAgICAgICAgICAgIGNvbnN0IHVpbnQ4X3QgcmVkW10gPSB7MjU1LCAwLCAwLCAyNTV9OworICAgICAgICAgICAgdGVzdC5tYXAuZ2V0U3R5bGUoKS5hZGRJbWFnZSgKKyAgICAgICAgICAgICAgICBzdGQ6Om1ha2VfdW5pcXVlPHN0eWxlOjpJbWFnZT4oaWQsIFByZW11bHRpcGxpZWRJbWFnZSh7MSwgMX0sIHJlZCwgc2l6ZW9mKHJlZCkpLCAxLjBmKSk7CisgICAgICAgIH07CisgICAgICAgIGNvbnN0IGF1dG8gZXhwZWN0Q2VudGVyID0gWyZdKHVpbnQ4X3QgZ3JlZW4pIHsKKyAgICAgICAgICAgIGNvbnN0IGF1dG8gaW1hZ2UgPSB0ZXN0LmZyb250ZW5kLnJlbmRlcih0ZXN0Lm1hcCkuaW1hZ2U7CisgICAgICAgICAgICBjb25zdCBhdXRvKiBwaXhlbCA9IGltYWdlLmRhdGEuZ2V0KCkgKyAoaW1hZ2Uuc2l6ZS5oZWlnaHQgLyAyKSAqIGltYWdlLnN0cmlkZSgpICsKKyAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgKGltYWdlLnNpemUud2lkdGggLyAyKSAqIGltYWdlLmNoYW5uZWxzOworICAgICAgICAgICAgRVhQRUNUX0VRKHBpeGVsWzBdLCAyNTUpOworICAgICAgICAgICAgRVhQRUNUX0VRKHBpeGVsWzFdLCBncmVlbik7CisgICAgICAgICAgICBFWFBFQ1RfRVEocGl4ZWxbMl0sIGdyZWVuKTsKKyAgICAgICAgICAgIEVYUEVDVF9FUShwaXhlbFszXSwgMjU1KTsKKyAgICAgICAgfTsKKyAgICAgICAgaWYgKHByZWxvYWRlZCkgeworICAgICAgICAgICAgYWRkSW1hZ2UoIm1hcmtlciIpOworICAgICAgICB9CisgICAgICAgIGV4cGVjdENlbnRlcihwcmVsb2FkZWQgPyAwIDogMjU1KTsKKyAgICAgICAgYWRkSW1hZ2UoInVudXNlZCIpOworICAgICAgICBleHBlY3RDZW50ZXIocHJlbG9hZGVkID8gMCA6IDI1NSk7CisgICAgICAgIGlmICghcHJlbG9hZGVkKSB7CisgICAgICAgICAgICBhZGRJbWFnZSgibWFya2VyIik7CisgICAgICAgICAgICBleHBlY3RDZW50ZXIoMCk7CisgICAgICAgIH0KKyAgICB9Cit9CisKIFRFU1QoTWFwLCBLZWVwUmVuZGVyRGF0YSkgewogICAgIE1hcFRlc3Q8PiB0ZXN0OwogCmRpZmYgLS1naXQgYS90ZXN0L2ZpeHR1cmVzL21hcC9sYXRlX2ltYWdlL2NlbnRlci5tdnQgYi90ZXN0L2ZpeHR1cmVzL21hcC9sYXRlX2ltYWdlL2NlbnRlci5tdnQKbmV3IGZpbGUgbW9kZSAxMDA2NDQKaW5kZXggMDAwMDAwMC4uMDQxMTc1NwotLS0gL2Rldi9udWxsCisrKyBiL3Rlc3QvZml4dHVyZXMvbWFwL2xhdGVfaW1hZ2UvY2VudGVyLm12dApAQCAtMCwwICsxLDIgQEAKKxoYeAIKKwZwb2ludHMSCRgBIgUJgCCAICiAIApcIE5vIG5ld2xpbmUgYXQgZW5kIG9mIGZpbGUK' | base64 -d > "$patch"
+          printf '%s  %s\n' '50299d71414147f93dcf20e1daf5a1255c92c47deb4941bdac8927d7db754ccd' "$patch" | sha256sum -c
+          git apply --index --whitespace=nowarn "$patch"
+          git diff --cached --check -- test/map/map.test.cpp
+          staged_tree="$(git write-tree)"
+          printf 'Source SHA=%s\nStaged tree=%s\n' "$(git rev-parse HEAD)" "$staged_tree"
+          test "$staged_tree" = '8d94214b10b3ee0a77a6f16cb95df92a851cf4e0'
+          git diff --cached --name-status
+      - name: Install official Linux dependencies
+        run: |
+          .github/scripts/install-linux-deps
+          sudo apt-get install -y --no-install-recommends clang ninja-build xvfb xauth libgl1-mesa-dri
+      - name: Configure Linux OpenGL
+        run: |
+          cmake --preset linux-opengl \
+            -DCMAKE_CXX_COMPILER_LAUNCHER:STRING= \
+            '-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG' \
+            '-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG' \
+            -DMLN_WITH_PLUGINS=OFF
+      - name: Build actual C++ test runner
+        run: cmake --build build-linux-opengl --parallel 3 --target mbgl-test-runner
+      - name: Observe the one regression and its in-test controls
+        run: |
+          output="$RUNNER_TEMP/issue-5186-test.log"
+          xml="$RUNNER_TEMP/issue-5186-test.xml"
+          set +e
+          xvfb-run -a build-linux-opengl/mbgl-test-runner --gtest_filter=Map.LateVectorTileImage --gtest_output="xml:$xml" 2>&1 | tee "$output"
+          result=${PIPESTATUS[0]}
+          set -e
+          printf 'Native test exit=%d\n' "$result"
+          test -s "$xml"
+          case "$result" in 0|1) ;; *) exit "$result";; esac
+          grep -E '^\[ RUN +\] Map\.LateVectorTileImage' "$output"
+          grep -E '^\[ +(OK|FAILED) +\] Map\.LateVectorTileImage' "$output"
+          cat "$xml"
+          printf 'One test-only baseline observation (not full CI), GTest exit %d\n' "$result" >> "$GITHUB_STEP_SUMMARY"
