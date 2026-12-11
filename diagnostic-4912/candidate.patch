@@ -1,0 +1,89 @@
+diff --git a/src/mln/layout/symbol_projection.cpp b/src/mln/layout/symbol_projection.cpp
+index 7e63017..c7ba175 100644
+--- a/src/mln/layout/symbol_projection.cpp
++++ b/src/mln/layout/symbol_projection.cpp
+@@ -5,6 +5,7 @@
+ #include <mln/renderer/layers/render_symbol_layer.hpp>
+ #include <mln/util/math.hpp>
+ 
++#include <cmath>
+ #include <numbers>
+ 
+ using namespace std::numbers;
+@@ -500,6 +501,7 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArra
+                          bool pitchWithMap,
+                          bool rotateWithMap,
+                          bool keepUpright,
++                         bool isText,
+                          const RenderTile& tile,
+                          const SymbolSizeBinder& sizeBinder,
+                          const TransformState& state) {
+@@ -541,10 +543,25 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArra
+         }
+ 
+         const auto cameraToAnchorDistance = static_cast<float>(anchorPos[3]);
+-        const float perspectiveRatio = 0.5f + 0.5f * (cameraToAnchorDistance / state.getCameraToCenterDistance());
+-
+         const float fontSize = evaluateSizeForFeature(partiallyEvaluatedSize, placedSymbol);
+-        const float pitchScaledFontSize = pitchWithMap ? fontSize * perspectiveRatio : fontSize / perspectiveRatio;
++        const float cameraToCenterDistance = state.getCameraToCenterDistance();
++        float pitchScaledFontSize;
++        if (isText && !pitchWithMap) {
++            // Match the viewport-pitched glyph size in the symbol vertex shaders.
++            // Avoid projecting an anchor on or behind the camera plane.
++            if (!std::isfinite(cameraToAnchorDistance) || cameraToAnchorDistance <= 0 ||
++                !std::isfinite(cameraToCenterDistance) || cameraToCenterDistance <= 0) {
++                hideGlyphs(placedSymbol.glyphOffsets.size(), dynamicVertexArray);
++                continue;
++            }
++            const float perspectiveRatio = util::clamp(0.5f + 0.5f * (cameraToCenterDistance / cameraToAnchorDistance),
++                                                       0.0f,
++                                                       4.0f);
++            pitchScaledFontSize = fontSize * perspectiveRatio;
++        } else {
++            const float perspectiveRatio = 0.5f + 0.5f * (cameraToAnchorDistance / cameraToCenterDistance);
++            pitchScaledFontSize = pitchWithMap ? fontSize * perspectiveRatio : fontSize / perspectiveRatio;
++        }
+ 
+         const Point<float> anchorPoint = project(placedSymbol.anchorPoint, labelPlaneMatrix).first;
+ 
+diff --git a/src/mln/layout/symbol_projection.hpp b/src/mln/layout/symbol_projection.hpp
+index cce4340..d8cd471 100644
+--- a/src/mln/layout/symbol_projection.hpp
++++ b/src/mln/layout/symbol_projection.hpp
+@@ -54,6 +54,7 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector&,
+                          bool pitchWithMap,
+                          bool rotateWithMap,
+                          bool keepUpright,
++                         bool isText,
+                          const RenderTile&,
+                          const SymbolSizeBinder& sizeBinder,
+                          const TransformState&);
+diff --git a/src/mln/text/placement.cpp b/src/mln/text/placement.cpp
+index f52bb84..72f733f 100644
+--- a/src/mln/text/placement.cpp
++++ b/src/mln/text/placement.cpp
+@@ -796,6 +796,7 @@ bool Placement::updateBucketDynamicAttributeData(SymbolBucket& bucket,
+                                     pitchWithMap,
+                                     true /*rotateWithMap*/,
+                                     keepUpright,
++                                    false /*isText*/,
+                                     tile,
+                                     *bucket.iconSizeBinder,
+                                     state);
+@@ -808,6 +809,7 @@ bool Placement::updateBucketDynamicAttributeData(SymbolBucket& bucket,
+                                     pitchWithMap,
+                                     true /*rotateWithMap*/,
+                                     keepUpright,
++                                    false /*isText*/,
+                                     tile,
+                                     *bucket.iconSizeBinder,
+                                     state);
+@@ -824,6 +826,7 @@ bool Placement::updateBucketDynamicAttributeData(SymbolBucket& bucket,
+                                 pitchWithMap,
+                                 true /*rotateWithMap*/,
+                                 keepUpright,
++                                true /*isText*/,
+                                 tile,
+                                 *bucket.textSizeBinder,
+                                 state);
