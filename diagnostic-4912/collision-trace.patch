@@ -1,0 +1,48 @@
+diff --git a/src/mln/text/collision_index.cpp b/src/mln/text/collision_index.cpp
+--- a/src/mln/text/collision_index.cpp
++++ b/src/mln/text/collision_index.cpp
+@@ -13,6 +13,7 @@
+ #include <mln/renderer/buckets/symbol_bucket.hpp> // For PlacedSymbol: pull out to another location
+ 
+ #include <cmath>
++#include <cstdio>
+ 
+ namespace mln {
+ 
+@@ -250,11 +251,28 @@
+                                                    pitchWithMap);
+     }
+ 
++    // Test-only trace.
++    std::fprintf(stderr, "DIAG4912 range anchor=%.3f,%.3f w=%.5f perspective=%.6f font=%.4f reach=%.4f,%.4f circles=%zu\n",
++                 tileUnitAnchorPoint.x, tileUnitAnchorPoint.y, projectedAnchor.second, projectedAnchor.first,
++                 fontSize, firstTileDistance, lastTileDistance, feature.boxes.size());
++    if (firstAndLastGlyph) {
++        const auto& [first, last] = *firstAndLastGlyph;
++        std::fprintf(stderr, "DIAG4912 nominal first=%.4f,%.4f last=%.4f,%.4f viewportTail=%.5f,%.5f tilePrev=%.5f,%.5f angles=%.5f,%.5f\n",
++                     first.point.x, first.point.y, last.point.x, last.point.y,
++                     first.tileDistance->lastSegmentViewportDistance, last.tileDistance->lastSegmentViewportDistance,
++                     first.tileDistance->prevTileDistance, last.tileDistance->prevTileDistance, first.angle, last.angle);
++    }
+     bool previousCirclePlaced = false;
+     projectedBoxes.resize(feature.boxes.size());
+     for (size_t i = 0; i < feature.boxes.size(); i++) {
+         const CollisionBox& circle = feature.boxes[i];
+         const float boxSignedDistanceFromAnchor = circle.signedDistanceFromAnchor;
++        const auto diagnosticPoint = projectPoint(posMatrix, circle.anchor);
++        std::fprintf(stderr, "DIAG4912 circle i=%zu eligible=%d tileDist=%.4f x=%.4f y=%.4f r=%.4f\n",
++                     i, firstAndLastGlyph.has_value() && boxSignedDistanceFromAnchor >= -firstTileDistance &&
++                         boxSignedDistanceFromAnchor <= lastTileDistance,
++                     boxSignedDistanceFromAnchor, diagnosticPoint.x - viewportPadding, diagnosticPoint.y - viewportPadding,
++                     (circle.x2 - circle.x1) / 2 * tileToViewport);
+         if (!firstAndLastGlyph || (boxSignedDistanceFromAnchor < -firstTileDistance) ||
+             (boxSignedDistanceFromAnchor > lastTileDistance)) {
+             // The label either doesn't fit on its line or we
+@@ -301,6 +319,7 @@
+             }
+         }
+ 
++        std::fprintf(stderr, "DIAG4912 placed i=%zu\n", i);
+         previousCirclePlaced = true;
+ 
+         CollisionBoundaries collisionBoundaries{{projectedPoint.x - radius,
