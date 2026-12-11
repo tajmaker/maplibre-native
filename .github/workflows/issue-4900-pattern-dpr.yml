@@ -1,0 +1,94 @@
+# Test-only release diagnostic. No production changes.
+name: Native 4900 release diagnostic
+on:
+  push:
+    branches: [experiment/issue-4900-pattern-dpr]
+permissions:
+  contents: read
+jobs:
+  release-diagnostic:
+    if: github.repository == 'tajmaker/maplibre-native' && github.ref == 'refs/heads/experiment/issue-4900-pattern-dpr'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify diagnostic base and record workflow identity
+        shell: bash
+        run: |
+          git fetch --no-tags --depth=1 origin c7a04219e7f3466fa2e8c7537f47974c446a4d75
+          test "$(git show -s --format=%P HEAD)" = c7a04219e7f3466fa2e8c7537f47974c446a4d75
+          git rev-parse HEAD
+          git rev-parse FETCH_HEAD^{tree}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Install runtime packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libopengl0 libjpeg-turbo8 libuv1t64 libicu74 libpng16-16t64 python3-pil
+      - name: Prepare official release and fixture
+        working-directory: diagnostic-4900
+        run: |
+          set -eux
+          test "$(node -p process.versions.modules)" = 137
+          echo 'Release node-v6.4.1 resolves to d4bde4c93eb15650d0ddb6822d24351f792ea649; binary checksum checked below. This is not a build of current upstream.'
+          npm pack @maplibre/maplibre-gl-native@6.4.1
+          tar -xzf maplibre-maplibre-gl-native-6.4.1.tgz
+          curl --fail --location --retry 2 -o native.tar.gz https://github.com/maplibre/maplibre-native/releases/download/node-v6.4.1/node-v137-linux-x64-Release.tar.gz
+          echo '85e84dd69c65036bfceb1e37521222b1b61c23a789ca42a2b9e6d327a2fdcb6d  native.tar.gz' | sha256sum -c -
+          mkdir -p package/lib
+          tar -xzf native.tar.gz -C package/lib
+          ldd package/lib/node-v137/mbgl.node | tee dependencies.log
+          ! grep 'not found' dependencies.log
+          /usr/bin/python3 generate.py
+      - name: Render actual Native 6.4.1 pixels
+        working-directory: diagnostic-4900
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          MBGL_MODULE: ./package/index.js
+        run: |
+          set -o pipefail
+          xvfb-run -a -s '-screen 0 1280x1024x24 -nolisten tcp' node render.cjs 2>&1 | tee render.log
+      - name: Validate observed physical periods and save PNGs
+        working-directory: diagnostic-4900
+        run: |
+          set -o pipefail
+          /usr/bin/python3 - <<'PY' | tee period-check.log
+          from pathlib import Path
+          from PIL import Image
+          from statistics import median
+          def period(im,y,start,end):
+              values=[im.getpixel((x,y))[0]>im.getpixel((x,y))[2] for x in range(start,end)]
+              edges=[i for i in range(1,len(values)) if values[i]!=values[i-1]]
+              assert len(edges)>=3, (y,start,end,edges)
+              return median(edges[i]-edges[i-2] for i in range(2,len(edges)))
+          for s in (1,2):
+              for m in (1,2):
+                  for mode in ('constant','expression','solid'):
+                      p=Path(f's{s}-m{m}-{mode}.rgba')
+                      side=512*m
+                      im=Image.frombytes('RGBA',(side,side),p.read_bytes())
+                      im.save(p.with_suffix('.png'))
+                      bg=period(im,32*m,0,side)
+                      assert abs(bg-64*m/s)<=1, (s,m,bg)
+                      if mode=='solid':
+                          assert im.getpixel((256*m,256*m))==(0,255,0,255)
+                          print(s,m,mode,bg,'green center')
+                      else:
+                          fill=period(im,256*m,140*m,372*m)
+                          print(s,m,mode,'background',bg,'fill',fill,'desired',64*m/s)
+                          # Characterize independently, not presume the bug.
+                          assert fill > 0, (s,m,mode,fill)
+                          print('MEASUREMENT', s, m, mode, 'expected',64*m/s,'observed',fill)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-6.4.1-release-observations
+          path: |
+            diagnostic-4900/*.log
+            diagnostic-4900/*.rgba
+            diagnostic-4900/s?-m?-*.png
+          if-no-files-found: warn
