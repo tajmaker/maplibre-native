@@ -1,0 +1,181 @@
+diff --git a/src/mln/layout/symbol_projection.cpp b/src/mln/layout/symbol_projection.cpp
+index c7ba175..ec98217 100644
+--- a/src/mln/layout/symbol_projection.cpp
++++ b/src/mln/layout/symbol_projection.cpp
+@@ -231,6 +231,19 @@ Point<float> projectTruncatedLineSegment(const Point<float>& previousTilePoint,
+     return previousProjectedPoint + (projectedUnitSegment * (minimumLength / util::mag<float>(projectedUnitSegment)));
+ }
+ 
++// A screen-space interpolation fraction is not a tile-space fraction.
++// Only invert an original segment whose two endpoints are in front of the
++// camera. The artificial truncated segment is deliberately excluded.
++static std::optional<float> perspectiveTileFraction(float screenT, float w0, float w1) {
++    if (!std::isfinite(screenT) || screenT < 0 || screenT > 1 ||
++        !std::isfinite(w0) || !std::isfinite(w1) || w0 <= 0 || w1 <= 0) {
++        return {};
++    }
++    const double numerator = static_cast<double>(screenT) * w0;
++    const double denominator = numerator + (1.0 - screenT) * w1;
++    return static_cast<float>(numerator / denominator);
++}
++
+ std::optional<PlacedGlyph> placeGlyphAlongLine(const float offsetX,
+                                                const float lineOffsetX,
+                                                const float lineOffsetY,
+@@ -241,7 +254,8 @@ std::optional<PlacedGlyph> placeGlyphAlongLine(const float offsetX,
+                                                const GeometryCoordinates& line,
+                                                const std::vector<float>& tileDistances,
+                                                const mat4& labelPlaneMatrix,
+-                                               const bool returnTileDistance) {
++                                               const bool returnTileDistance,
++                                               const bool exactTileDistance = false) {
+     const float combinedOffsetX = flip ? offsetX - lineOffsetX : offsetX + lineOffsetX;
+ 
+     int16_t dir = combinedOffsetX > 0 ? 1 : -1;
+@@ -302,12 +316,24 @@ std::optional<PlacedGlyph> placeGlyphAlongLine(const float offsetX,
+ 
+     const float segmentAngle = angle + std::atan2(current.y - prev.y, current.x - prev.x);
+ 
+-    return {{p,
+-             segmentAngle,
+-             returnTileDistance
+-                 ? TileDistance((currentIndex - dir) == initialIndex ? 0 : tileDistances[currentIndex - dir],
+-                                absOffsetX - distanceToPrev)
+-                 : std::optional<TileDistance>()}};
++    std::optional<TileDistance> tileDistance;
++    if (returnTileDistance) {
++        const bool firstSegment = (currentIndex - dir) == initialIndex;
++        tileDistance.emplace(firstSegment ? 0 : tileDistances[currentIndex - dir], absOffsetX - distanceToPrev);
++        if (exactTileDistance && std::isfinite(currentSegmentDistance) && currentSegmentDistance > 0) {
++            const Point<float> start = firstSegment ? tileAnchorPoint
++                                                    : convertPoint<float>(line.at(currentIndex - dir));
++            const Point<float> end = convertPoint<float>(line.at(currentIndex));
++            const auto tileT = perspectiveTileFraction(segmentInterpolationT,
++                                                       project(start, labelPlaneMatrix).second,
++                                                       project(end, labelPlaneMatrix).second);
++            const float length = util::dist<float>(start, end);
++            if (tileT && std::isfinite(length) && length > 0) {
++                tileDistance->lastSegmentTileDistance = *tileT * length;
++            }
++        }
++    }
++    return {{p, segmentAngle, std::move(tileDistance)}};
+ }
+ 
+ std::optional<std::pair<PlacedGlyph, PlacedGlyph>> placeFirstAndLastGlyph(const float fontScale,
+@@ -318,7 +344,8 @@ std::optional<std::pair<PlacedGlyph, PlacedGlyph>> placeFirstAndLastGlyph(const
+                                                                           const Point<float>& tileAnchorPoint,
+                                                                           const PlacedSymbol& symbol,
+                                                                           const mat4& labelPlaneMatrix,
+-                                                                          const bool returnTileDistance) {
++                                                                          const bool returnTileDistance,
++                                                                          const bool exactTileDistance) {
+     if (symbol.glyphOffsets.empty()) {
+         assert(false);
+         return {};
+@@ -337,7 +364,8 @@ std::optional<std::pair<PlacedGlyph, PlacedGlyph>> placeFirstAndLastGlyph(const
+                                                                       symbol.line,
+                                                                       symbol.tileDistances,
+                                                                       labelPlaneMatrix,
+-                                                                      returnTileDistance);
++                                                                      returnTileDistance,
++                                                                      exactTileDistance);
+     if (!firstPlacedGlyph) return {};
+ 
+     std::optional<PlacedGlyph> lastPlacedGlyph = placeGlyphAlongLine(fontScale * lastGlyphOffset,
+@@ -350,7 +378,8 @@ std::optional<std::pair<PlacedGlyph, PlacedGlyph>> placeFirstAndLastGlyph(const
+                                                                      symbol.line,
+                                                                      symbol.tileDistances,
+                                                                      labelPlaneMatrix,
+-                                                                     returnTileDistance);
++                                                                     returnTileDistance,
++                                                                     exactTileDistance);
+     if (!lastPlacedGlyph) return {};
+ 
+     return std::make_pair(*firstPlacedGlyph, *lastPlacedGlyph);
+diff --git a/src/mln/layout/symbol_projection.hpp b/src/mln/layout/symbol_projection.hpp
+index d8cd471..d77c5ed 100644
+--- a/src/mln/layout/symbol_projection.hpp
++++ b/src/mln/layout/symbol_projection.hpp
+@@ -20,6 +20,7 @@ struct TileDistance {
+           lastSegmentViewportDistance(lastSegmentViewportDistance_) {}
+     float prevTileDistance;
+     float lastSegmentViewportDistance;
++    std::optional<float> lastSegmentTileDistance;
+ };
+ 
+ struct PlacedGlyph {
+@@ -67,7 +68,8 @@ std::optional<std::pair<PlacedGlyph, PlacedGlyph>> placeFirstAndLastGlyph(float
+                                                                           const Point<float>& tileAnchorPoint,
+                                                                           const PlacedSymbol& symbol,
+                                                                           const mat4& labelPlaneMatrix,
+-                                                                          bool returnTileDistance);
++                                                                          bool returnTileDistance,
++                                                                          bool exactTileDistance = false);
+ 
+ void hideGlyphs(std::size_t numGlyphs, SymbolBucket::DynamicAttributeVector& dynamicVertexArray);
+ void addDynamicAttributes(const Point<float>& anchorPoint,
+diff --git a/src/mln/text/collision_index.cpp b/src/mln/text/collision_index.cpp
+index 570c51a..5ae7b85 100644
+--- a/src/mln/text/collision_index.cpp
++++ b/src/mln/text/collision_index.cpp
+@@ -215,15 +215,36 @@ std::pair<bool, bool> CollisionIndex::placeLineFeature(
+ 
+     const auto labelPlaneAnchorPoint = project(tileUnitAnchorPoint, labelPlaneMatrix).first;
+ 
+-    const auto firstAndLastGlyph = placeFirstAndLastGlyph(fontScale,
+-                                                          lineOffsetX,
+-                                                          lineOffsetY,
+-                                                          /*flip*/ false,
+-                                                          labelPlaneAnchorPoint,
+-                                                          tileUnitAnchorPoint,
+-                                                          symbol,
+-                                                          labelPlaneMatrix,
+-                                                          /*return tile distance*/ true);
++    // Only text has along-line collision features. For ordinary unshifted
++    // viewport text, use the rendered glyph scale and invert the projected
++    // endpoint segments. Leave clipped/offset/unsupported cases on the
++    // existing path; never combine an exact endpoint with an approximate one.
++    const auto placeEndpoints = [&](float endpointFontScale, bool exact) {
++        return placeFirstAndLastGlyph(endpointFontScale,
++                                     lineOffsetX,
++                                     lineOffsetY,
++                                     /*flip*/ false,
++                                     labelPlaneAnchorPoint,
++                                     tileUnitAnchorPoint,
++                                     symbol,
++                                     labelPlaneMatrix,
++                                     /*return tile distance*/ true,
++                                     exact);
++    };
++    const float perspective = projectedAnchor.first;
++    const float cameraDistance = transformState.getCameraToCenterDistance();
++    const bool tryExact = !pitchWithMap && symbol.lineOffset[0] == 0 && symbol.lineOffset[1] == 0 &&
++                          std::isfinite(cameraDistance) && cameraDistance > 0 &&
++                          std::isfinite(projectedAnchor.second) && projectedAnchor.second > 0 &&
++                          std::isfinite(perspective) && perspective > 0 && perspective <= 4;
++    auto firstAndLastGlyph = tryExact ? placeEndpoints(fontSize * perspective / util::ONE_EM, true)
++                                      : placeEndpoints(fontScale, false);
++    const bool exact = tryExact && firstAndLastGlyph &&
++                       firstAndLastGlyph->first.tileDistance->lastSegmentTileDistance &&
++                       firstAndLastGlyph->second.tileDistance->lastSegmentTileDistance;
++    if (tryExact && !exact) {
++        firstAndLastGlyph = placeEndpoints(fontScale, false);
++    }
+ 
+     bool collisionDetected = false;
+     bool inGrid = false;
+@@ -237,7 +258,12 @@ std::pair<bool, bool> CollisionIndex::placeLineFeature(
+ 
+     float firstTileDistance = 0.f;
+     float lastTileDistance = 0.f;
+-    if (firstAndLastGlyph) {
++    if (exact) {
++        const auto& first = *firstAndLastGlyph->first.tileDistance;
++        const auto& last = *firstAndLastGlyph->second.tileDistance;
++        firstTileDistance = first.prevTileDistance + *first.lastSegmentTileDistance;
++        lastTileDistance = last.prevTileDistance + *last.lastSegmentTileDistance;
++    } else if (firstAndLastGlyph) {
+         firstTileDistance = approximateTileDistance(*firstAndLastGlyph->first.tileDistance,
+                                                     firstAndLastGlyph->first.angle,
+                                                     pixelsToTileUnits,
