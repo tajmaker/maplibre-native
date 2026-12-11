@@ -1,0 +1,133 @@
+name: MapLibre 5004 two remaining objects on MSVC 14.52
+on:
+  push:
+    branches: [experiment/issue-5004-msvc-two-remaining]
+    paths: [.github/workflows/issue-5004-msvc-two-remaining.yml]
+permissions:
+  contents: read
+jobs:
+  actual-tu:
+    if: github.repository == 'tajmaker/maplibre-native' && github.ref == 'refs/heads/experiment/issue-5004-msvc-two-remaining'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: '1'
+    steps:
+      - name: Fetch exact public upstream and pinned submodules
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          function GitChecked {
+            & git @args
+            if ($LASTEXITCODE -ne 0) { throw 'PREREQUISITE: Git command failed' }
+          }
+          GitChecked init .
+          GitChecked config core.longpaths true
+          GitChecked config credential.helper ''
+          GitChecked -c credential.helper= fetch --no-tags --depth=1 https://github.com/maplibre/maplibre-native.git 63df120cc539f81e0af63c0c30124408862e0283
+          GitChecked checkout --detach FETCH_HEAD
+          GitChecked -c credential.helper= submodule update --init --recursive --depth=1 --jobs 6
+      - name: Verify pinned sources
+        run: |
+          if ((git rev-parse HEAD) -ne '63df120cc539f81e0af63c0c30124408862e0283') { throw 'SOURCE_MISMATCH' }
+          if ((git rev-parse 'HEAD^{tree}') -ne 'fa51a5cbbe5df503baca1457ef6c307063761cb2') { throw 'TREE_MISMATCH' }
+          $status = git submodule status --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'SUBMODULE_STATUS_FAILED' }
+          $status | Write-Host
+          if ($status -match '^[-+U]') { throw 'SUBMODULE_MISMATCH' }
+          if (!(Test-Path vendor/rapidjson/include/rapidjson/writer.h)) { throw 'PREREQUISITE: rapidjson' }
+      - name: Import the original immutable Git bundle
+        run: |
+          $bundle = Join-Path $env:RUNNER_TEMP 'maplibre-5004.bundle'
+          [IO.File]::WriteAllBytes($bundle, [Convert]::FromBase64String('IyB2MiBnaXQgYnVuZGxlCi02M2RmMTIwY2M1MzlmODFlMGFmNjNjMGMzMDEyNDQwODg2MmUwMjgzIFBsdWdpbnM6IGFkZCBhIGdsVEYgbGF5ZXIgcGx1Z2luICgjNTA2MykKZjVhOTRkMzg3YTVhMGJlNDljYmU1MGQ0OTg2OTg1ZTQzMWE0ZDAzNiBIRUFECgpQQUNLAAAAAgAAAAefEnicrY/LSgQxEADv8xV9F5Y8JtkERITFw4KeBD33djpscCYZsj2L/r3Bb/BUpyoo6cxAwTD7YL1Jjm1WiYhyzNn7EHy4+Dg7snFO04adq4C3KWujiJyNOWhWmL0lRVZpM89qSIaVCXbCXa6tw2sjXIDauqGUS1mK/EDqmAUe//Bc6h2Xkg78jeu28BPoY/Rx5NwRHpRTahryWkT4X2LTZ+tfgL3tNcHb+8cJdDw4A6VeuRfhBHfsBccptXqTvpOMi/PpZfoFxEhgF/EC+lGly75d9QO6yhRX72wwcGN2HLJ4nAEhAN7/qBCoELDLBRSgHPrg5T4QpX2IitTZ4Nt1dZnqErPfBUkCGnQQy64BeJwzMQAChdycPAY/vp135RQWqFrKeijeOj1dcJaWxS0AiNgKM/AC425O4/R8mc6jA8JOdpW2ZejtiUl4nAEgAN//iwWLBbDYARSTEg/8So8fqBm90sm2yfrX8G2eKpPsAZ/rpxAT/wFtPSbrPK/7onTW50RplFEjPTPQLXicAR8A4P+eCJ4IkMgUtHep0dr5Csd2w+H91r6mCv8W/kqx3EIDE/cRjPECDPy7P4eXbBwQ+3u6J2vJrKlw7tV4nGvibeLdEMUkYi5+TujaE6snu+U38OX/V/v47Z3akc15TCIsAOhJDmvwE06lepIMcaEkAFkvCrAgS1YEOLt9eJxNzc9Kw0AQBnA86KGHePLkZSRQE6R/IvZgoKeQg4eCtBCPyzaZJAvb2bI7iYJIb75AXqTgY/kSppaKc/s+fnzz7fbt/sXb+aqEAktFWARisUpEli5DGA7hFGA+h+hxdn/obv6kyLWkSohwAP1NJrBYZUnvxj3MJcFTksJrjQRpK3UjWRlaoms0g6IarWIHXKPDHeSGHNsmZ2MdBP5sOn0Ix6fVZ9sb2+IBw1o6hFZaJYlvHZChEeNmqyVjH0aKFP9fO44cvwYbuV2btzhuWOk4JiN+Ncuzqrs8v+oi79oLWFYhvH8MfNQOu8yLLnykQpVfnx7e/QDkl2IqIfp4P2PbFDiB2U2ESJws1RKzyhM='))
+          if ((Get-FileHash -Algorithm SHA256 $bundle).Hash.ToLowerInvariant() -ne '4b320b39d0a42aac5cfd77d667517ff027e4f2e7e6a7debd36f7bfc904ae9d59') { throw 'BUNDLE_HASH_MISMATCH' }
+          git bundle verify $bundle
+          if ($LASTEXITCODE -ne 0) { throw 'BUNDLE_VERIFICATION_FAILED' }
+          git fetch --no-tags $bundle HEAD
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD) -ne 'f5a94d387a5a0be49cbe50d4986985e431a4d036') { throw 'CANDIDATE_COMMIT_MISMATCH' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'CANDIDATE_CHECKOUT_FAILED' }
+          $actual = git rev-parse HEAD
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($actual -ne 'f5a94d387a5a0be49cbe50d4986985e431a4d036' -or $tree -ne 'c82ee68362d5e3f0dcccf9ff668868b6945c394d' -or (git rev-parse 'HEAD^') -ne '63df120cc539f81e0af63c0c30124408862e0283') { throw 'CANDIDATE_IDENTITY_MISMATCH' }
+          if (git status --porcelain --untracked-files=no) { throw 'CANDIDATE_CHECKOUT_DIRTY' }
+          Write-Host "CANDIDATE_SHA=$actual SOURCE_TREE=$tree BUNDLE_IMPORTED"
+      - name: Locate exact compiler
+        id: locate
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $roots = & $vswhere -all -products '*' -property installationPath
+          foreach ($root in $roots) {
+            Get-ChildItem "$root\VC\Tools\MSVC" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+            $cl = "$root\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\cl.exe"
+            if (Test-Path $cl) {
+              $version = (Get-Item $cl).VersionInfo.FileVersion
+              Write-Host "$cl : $version"
+              if ($version -match '^19\.52\.37029\.0(?:\s|$)') {
+                "vsroot=$root" >> $env:GITHUB_OUTPUT
+                return
+              }
+            }
+          }
+          throw 'EXACT_COMPILER_UNAVAILABLE'
+      - name: Configure x64 environment and build both actual objects
+        env:
+          VSROOT: ${{ steps.locate.outputs.vsroot }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cmd = 'call "' + $env:VSROOT + '\VC\Auxiliary\Build\vcvarsall.bat" x64 -vcvars_ver=14.52.37025 && set'
+          $vars = & cmd.exe /d /c $cmd
+          if ($LASTEXITCODE -ne 0) { throw 'PREREQUISITE: vcvarsall' }
+          foreach ($line in $vars) {
+            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
+          }
+          $cl = (Get-Command cl.exe).Source
+          $version = (Get-Item $cl).VersionInfo.FileVersion
+          Write-Host "CL=$cl VERSION=$version VCToolsVersion=$env:VCToolsVersion"
+          $PSNativeCommandUseErrorActionPreference = $false
+          & cl.exe /Bv 2>&1 | Out-Host
+          if ($version -notmatch '^19\.52\.37029\.0(?:\s|$)' -or $env:VCToolsVersion -ne '14.52.37025') { throw 'EXACT_COMPILER_UNAVAILABLE' }
+          Push-Location
+          try {
+            & ./platform/windows/Get-VendorPackages.ps1 -Triplet x64-windows -Renderer OpenGL -With-ICU
+            if ($LASTEXITCODE -ne 0) { throw 'PREREQUISITE: vendor packages' }
+          } finally { Pop-Location }
+          cmake --version
+          cmake --preset windows-opengl -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'PREREQUISITE: CMake configure' }
+          $build = 'build-windows-opengl'
+          $sources = @(
+            'src/mln/gfx/drawable_atlases_tweaker.cpp',
+            'src/mln/annotation/annotation_manager.cpp'
+          )
+          $database = @(Get-Content "$build/compile_commands.json" -Raw | ConvertFrom-Json)
+          $allTargets = @(ninja -C $build -t targets all)
+          if ($LASTEXITCODE -ne 0) { throw 'PREREQUISITE: Ninja target listing' }
+          $failures = @()
+          foreach ($source in $sources) {
+            $leaf = Split-Path -Leaf $source
+            $entries = @($database | Where-Object { ($_.file -replace '\\','/').EndsWith("/$source") })
+            if ($entries.Count -ne 1) { $failures += "$source compile command missing or ambiguous"; continue }
+            $entries[0] | ConvertTo-Json -Depth 5 | Write-Host
+            $suffix = "$source.obj:"
+            $targets = @($allTargets | Where-Object {
+              $normalized = $_ -replace '\\','/'
+              $normalized.StartsWith('CMakeFiles/mbgl-core.dir/') -and $normalized.Contains("/$suffix")
+            })
+            if ($targets.Count -ne 1) { $failures += "$source object target missing or ambiguous"; continue }
+            $target = ($targets[0] -split ': ', 2)[0]
+            Write-Host "ACTUAL_OBJECT_TARGET=$target"
+            $output = & ninja -C $build -v $target 2>&1
+            $code = $LASTEXITCODE
+            $output | Out-Host
+            if ($code -eq 0 -and (Test-Path (Join-Path $build $target))) {
+              Write-Host "TU_COMPILED $source"
+            } else {
+              $failures += "$source (exit $code; inspect exact FAILED target)"
+              Write-Host "TU_FAILED $source"
+            }
+          }
+          if ($failures.Count -ne 0) { throw ($failures -join '; ') }
