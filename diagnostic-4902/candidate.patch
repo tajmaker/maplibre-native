@@ -1,0 +1,68 @@
+diff --git a/platform/ios/CHANGELOG.md b/platform/ios/CHANGELOG.md
+index 75f17a6ca5d..afbbd533786 100644
+--- a/platform/ios/CHANGELOG.md
++++ b/platform/ios/CHANGELOG.md
+@@ -15,6 +15,8 @@ MapLibre welcomes participation and contributions from everyone. Please read [`M
+ 
+ ### Bug fixes
+ 
++- Fix camera animations with an explicit timing function to use both Bézier control points; preserve the behavior when the timing function is omitted ([#4902](https://github.com/maplibre/maplibre-native/issues/4902)).
++
+ - Fix a crash when a multi-condition `case` expression has an `all`, `any` or `!` condition. Its conditions were serialized as raw `NSCompoundPredicate` objects instead of JSON ([#4872](https://github.com/maplibre/maplibre-native/issues/4872)).
+ - Tiles whose labels need a glyph range that fails to load now render without those glyphs, and the range is requested again when a tile next needs it ([#4837](https://github.com/maplibre/maplibre-native/pull/4837)).
+ - An `MLNColor` passed into a style value or an expression is written with whole-number channels, as MapLibre GL JS prints colors, so a fractional channel rounds to the nearest of 0-255 ([#4967](https://github.com/maplibre/maplibre-native/pull/4967)).
+diff --git a/platform/ios/src/MLNMapView.mm b/platform/ios/src/MLNMapView.mm
+index 6ec42999e5c..70ec213dd9e 100644
+--- a/platform/ios/src/MLNMapView.mm
++++ b/platform/ios/src/MLNMapView.mm
+@@ -333,12 +333,14 @@ typedef std::unordered_map<MLNAnnotationTag, MLNAnnotationContext> MLNAnnotation
+ typedef std::map<id<MLNAnnotation>, MLNAnnotationTag> MLNAnnotationObjectTagMap;
+ 
+ mln::util::UnitBezier MLNUnitBezierForMediaTimingFunction(CAMediaTimingFunction *function) {
++  // Preserve the historical curve for an unspecified timing function.
++  const int firstControlPoint = function ? 1 : 0;
+   if (!function) {
+     function = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault];
+   }
+   float p1[2], p2[2];
+-  [function getControlPointAtIndex:0 values:p1];
+-  [function getControlPointAtIndex:1 values:p2];
++  [function getControlPointAtIndex:firstControlPoint values:p1];
++  [function getControlPointAtIndex:firstControlPoint + 1 values:p2];
+   return {p1[0], p1[1], p2[0], p2[1]};
+ }
+ 
+diff --git a/platform/macos/CHANGELOG.md b/platform/macos/CHANGELOG.md
+index afa38e31c1d..5162566221b 100644
+--- a/platform/macos/CHANGELOG.md
++++ b/platform/macos/CHANGELOG.md
+@@ -4,6 +4,8 @@ MapLibre welcomes participation and contributions from everyone. Please read [`C
+ 
+ ## main
+ 
++- Fix camera animations with an explicit timing function to use both Bézier control points; preserve the behavior when the timing function is omitted ([#4902](https://github.com/maplibre/maplibre-native/issues/4902)).
++
+ - 💥 Breaking: Replace the `Mapbox.h` umbrella header with `MapLibre.h`. `MapLibre.xcframework` no longer ships `Mapbox.h` ([#4731](https://github.com/maplibre/maplibre-native/pull/4731)).
+ 
+   <details>
+diff --git a/platform/macos/src/MLNMapView.mm b/platform/macos/src/MLNMapView.mm
+index 90a44dd7888..fa51d658609 100644
+--- a/platform/macos/src/MLNMapView.mm
++++ b/platform/macos/src/MLNMapView.mm
+@@ -130,12 +130,14 @@ NSImage *MLNDefaultMarkerImage() {
+ 
+ /// Converts a media timing function into a unit bezier object usable in mbgl.
+ mln::util::UnitBezier MLNUnitBezierForMediaTimingFunction(CAMediaTimingFunction *function) {
++  // Preserve the historical curve for an unspecified timing function.
++  const int firstControlPoint = function ? 1 : 0;
+   if (!function) {
+     function = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault];
+   }
+   float p1[2], p2[2];
+-  [function getControlPointAtIndex:0 values:p1];
+-  [function getControlPointAtIndex:1 values:p2];
++  [function getControlPointAtIndex:firstControlPoint values:p1];
++  [function getControlPointAtIndex:firstControlPoint + 1 values:p2];
+   return {p1[0], p1[1], p2[0], p2[1]};
+ }
+ 

@@ -1,0 +1,37 @@
+# Draft file only. Run solely on a public repository with free standard GitHub-hosted runners.
+name: MapLibre 4902 isolated QuartzCore check
+on:
+  push:
+    branches: [experiment/issue-4902-quartzcore]
+permissions:
+  contents: read
+jobs:
+  quartzcore:
+    if: github.event.repository.private == false && github.repository == 'tajmaker/maplibre-native' && github.ref == 'refs/heads/experiment/issue-4902-quartzcore'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch exact public source
+        shell: bash
+        run: |
+          git init source
+          git -C source remote add origin https://github.com/maplibre/maplibre-native.git
+          git -C source fetch --depth=1 origin c7a04219e7f3466fa2e8c7537f47974c446a4d75
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = c7a04219e7f3466fa2e8c7537f47974c446a4d75
+          test "$(git -C source rev-parse HEAD^{tree})" = 5b330df808f765b05d22765f2b5c6b0044c69166
+          sw_vers
+          xcodebuild -version
+      - name: Verify expected baseline failures and unchanged nil
+        run: bash diagnostic-4902/run-apple-check.sh source baseline
+      - name: Apply exact reviewed patch
+        run: |
+          echo '5da8e2cc82eacc04953b2b8b9c3269ed611157c472838482dd3f0b4a1d6f3e47  diagnostic-4902/candidate.patch' | shasum -a 256 -c
+          git -C source apply --index ../diagnostic-4902/candidate.patch
+          git -C source diff --cached --check
+          test "$(git -C source write-tree)" = 532cc6132e7051c40e0d5b4845ccb68d5313d01b
+      - name: Verify both extracted production helpers against real QuartzCore
+        run: bash diagnostic-4902/run-apple-check.sh source candidate
