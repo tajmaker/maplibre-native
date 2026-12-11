@@ -1,0 +1,201 @@
+name: MapLibre Native #4254 ViewPager baseline
+'on':
+  push:
+    branches: [experiment/issue-4254-viewpager-baseline]
+    paths: [.github/workflows/issue-4254-viewpager.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  viewpager-baseline:
+    if: ${{ github.repository == 'tajmaker/maplibre-native' && github.ref == 'refs/heads/experiment/issue-4254-viewpager-baseline' && !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      BUILDTYPE: Debug
+      IS_LOCAL_DEVELOPMENT: 'false'
+      MLN_ANDROID_STL: c++_static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out pinned upstream, including dependencies
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: maplibre/maplibre-native
+          ref: 63df120cc539f81e0af63c0c30124408862e0283
+          path: source
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Verify source and enable only the existing test in this disposable checkout
+        working-directory: source
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
+          out="$GITHUB_WORKSPACE/diagnostics"
+          test "$(git rev-parse HEAD)" = 63df120cc539f81e0af63c0c30124408862e0283
+          test "$(git rev-parse 'HEAD^{tree}')" = fa51a5cbbe5df503baca1457ef6c307063761cb2
+          test "$(git write-tree)" = fa51a5cbbe5df503baca1457ef6c307063761cb2
+          git rev-parse HEAD 'HEAD^{tree}' > "$out/commit-tree.txt"
+          git submodule status --recursive | tee "$out/submodules.txt"
+          test -s "$out/submodules.txt"
+          if grep -qE '^[-+U]' "$out/submodules.txt"; then
+            echo "Submodule not initialized or not at recorded commit" >&2
+            exit 1
+          fi
+          test -z "$(git status --porcelain)"
+          git submodule foreach --recursive 'test -z "$(git status --porcelain)"'
+          test_path=platform/android/MapLibreAndroidTestApp/src/androidTest/java/org/maplibre/android/integration/ViewPagerScrollTest.kt
+          python3 - "$test_path" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          before = path.read_bytes()
+          needle = b'@Ignore("https://github.com/maplibre/maplibre-native/issues/4254")\n'
+          assert before.count(needle) == 1, "Expected exactly one literal Ignore annotation"
+          after = before.replace(needle, b'', 1)
+          assert after.count(b'@Ignore(') == 0
+          path.write_bytes(after)
+          assert path.read_bytes() == after
+          PY
+          test "$(git diff --name-only)" = "$test_path"
+          git diff --check
+          git diff -- "$test_path" | tee "$out/diagnostic-only.patch"
+
+      - name: Set up project JDK 17
+        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up project Node without a cloud cache
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: source/.nvmrc
+          package-manager-cache: false
+
+      - name: Generate project Android bindings
+        working-directory: source
+        run: |
+          npm ci --ignore-scripts
+          node platform/android/scripts/generate-style-code.mjs
+
+      # Same setup as successful fork run 47695941444. The earlier
+      # 47690024767 failed because sdkmanager was not on PATH.
+      - name: Enable the standard hosted runner emulator and install SDK packages
+        working-directory: source/platform/android
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sdkmanager="${ANDROID_HOME:?ANDROID_HOME is missing}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --version
+          "$sdkmanager" --install 'platforms;android-34' 'platforms;android-35' 'ndk;28.2.13676358'
+          echo "cmake.dir=$(dirname "$(dirname "$(command -v cmake)")")" >> local.properties
+
+      - name: Build the OpenGL SDK, app and instrumentation APK for x86_64
+        working-directory: source/platform/android
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --max-workers=3 -Pmaplibre.abis=x86_64 -PtestBuildType=debug \
+            :MapLibreAndroidTestApp:assembleOpenglDebug :MapLibreAndroidTestApp:assembleOpenglDebugAndroidTest \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostics/build.log"
+
+      - name: Prepare the isolated instrumentation command
+        run: |
+          cat > "$RUNNER_TEMP/issue-4254-run.sh" <<'BASH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/diagnostics"
+          mkdir -p "$out"
+          cd "$GITHUB_WORKSPACE/source/platform/android"
+          collect() {
+            status=$?
+            trap - EXIT
+            set +e
+            timeout 20s adb logcat -d -v threadtime > "$out/logcat.txt" 2>&1
+            if (( status != 0 )); then
+              timeout 15s adb exec-out screencap -p > "$out/failure-screenshot.png"
+              timeout 20s adb shell uiautomator dump /sdcard/issue-4254-window.xml > "$out/hierarchy-command.txt" 2>&1
+              timeout 15s adb pull /sdcard/issue-4254-window.xml "$out/failure-hierarchy.xml" >> "$out/hierarchy-command.txt" 2>&1
+              timeout 20s adb shell dumpsys activity activities > "$out/failure-activities.txt" 2>&1
+              # ActivityTestRule may already have torn down the test activity.
+            fi
+            exit "$status"
+          }
+          trap collect EXIT
+          adb logcat -c
+          {
+            adb devices -l
+            adb shell getprop ro.build.version.release
+            adb shell getprop ro.build.version.sdk
+            adb shell getprop ro.product.cpu.abi
+            adb shell getprop ro.build.fingerprint
+            adb shell wm size
+            adb shell wm density
+            adb shell dumpsys SurfaceFlinger | grep -i 'GLES:' || true
+            java -version
+          } > "$out/device-metadata.txt" 2>&1
+          test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = x86_64
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          result=0
+          timeout --signal=TERM --kill-after=15s 12m ./gradlew --no-daemon --max-workers=3 \
+            -Pmaplibre.abis=x86_64 -PtestBuildType=debug \
+            :MapLibreAndroidTestApp:connectedOpenglDebugAndroidTest \
+            '-Pandroid.testInstrumentationRunnerArguments.class=org.maplibre.android.integration.ViewPagerScrollTest#scrollViewPager' \
+            2>&1 | tee "$out/gradle-test.log" || result=$?
+          printf '%s\n' "$result" > "$out/gradle-exit-code.txt"
+          export GRADLE_TEST_EXIT="$result"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import xml.etree.ElementTree as ET
+
+          expected = (
+              "org.maplibre.android.integration.ViewPagerScrollTest",
+              "scrollViewPager",
+          )
+          files = sorted(Path("MapLibreAndroidTestApp/build/outputs/androidTest-results").rglob("*.xml"))
+          cases = [case for file in files for case in ET.parse(file).iter("testcase")]
+          assert len(cases) == 1, f"Expected exactly one reported test case, got {len(cases)}"
+          case = cases[0]
+          assert (case.get("classname"), case.get("name")) == expected, case.attrib
+          assert case.find("skipped") is None, "Ignored/skipped test is not execution"
+          assert case.find("error") is None, ET.tostring(case)
+          exit_code = int(os.environ["GRADLE_TEST_EXIT"])
+          failure = case.find("failure")
+          if failure is not None:
+              print("BASELINE_TEST_FAILED:", ET.tostring(failure, encoding="unicode"), flush=True)
+              assert exit_code != 0, "Test failure inconsistent with Gradle exit"
+              raise SystemExit(1)
+          assert exit_code == 0, f"Gradle exited {exit_code} despite passing XML"
+          print("BASELINE_TEST_PASSED: exactly one executed test")
+          PY
+          BASH
+          bash -n "$RUNNER_TEMP/issue-4254-run.sh"
+
+      - name: Execute only ViewPagerScrollTest.scrollViewPager
+        uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: bash "$RUNNER_TEMP/issue-4254-run.sh"
+
+      - name: Save source evidence, device logs and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue-4254-viewpager-baseline
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            diagnostics/
+            source/platform/android/MapLibreAndroidTestApp/build/outputs/androidTest-results/**/*.xml
