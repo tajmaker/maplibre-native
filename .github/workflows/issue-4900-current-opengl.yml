@@ -1,0 +1,59 @@
+# Test-only workflow; no source changes.
+name: Native 4900 exact upstream OpenGL baseline
+on:
+  push:
+    branches: [experiment/issue-4900-current-opengl]
+permissions:
+  contents: read
+jobs:
+  current-opengl-red:
+    if: github.repository == 'tajmaker/maplibre-native' && github.ref == 'refs/heads/experiment/issue-4900-current-opengl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: maplibre/maplibre-native
+          ref: c7a04219e7f3466fa2e8c7537f47974c446a4d75
+          path: upstream
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify source and install official Linux dependencies
+        working-directory: upstream
+        run: |
+          set -eux
+          test "$(git rev-parse HEAD)" = c7a04219e7f3466fa2e8c7537f47974c446a4d75
+          test "$(git rev-parse HEAD^{tree})" = 5b330df808f765b05d22765f2b5c6b0044c69166
+          git rev-parse HEAD HEAD^{tree}
+          git submodule status --recursive > ../diagnostic-4900/submodules.log
+          ! grep -E '^[-+U]' ../diagnostic-4900/submodules.log
+          .github/scripts/install-linux-deps
+          sudo apt-get install -y clang cmake ninja-build ccache xvfb xauth python3-pil libgl1-mesa-dri
+      - name: Configure and build official Linux CLI
+        working-directory: upstream
+        run: |
+          set -o pipefail
+          cmake --preset linux-opengl -DMLN_WITH_WAYLAND=OFF -DMLN_WITH_X11=ON -DMLN_CREATE_AMALGAMATION=OFF -DCMAKE_BUILD_TYPE=Release 2>&1 | tee ../diagnostic-4900/configure.log
+          cmake --build build-linux-opengl --target mbgl-render --parallel 2 2>&1 | tee ../diagnostic-4900/build.log
+          sha256sum build-linux-opengl/bin/mbgl-render > ../diagnostic-4900/binary-sha256.log
+      - name: Execute exact source Native pixel oracle
+        working-directory: diagnostic-4900
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -o pipefail
+          /usr/bin/python3 generate.py
+          xvfb-run -a -s '-screen 0 1280x1024x24 -nolisten tcp' /usr/bin/python3 current_probe.py ../upstream/build-linux-opengl/bin/mbgl-render 2>&1 | tee observations.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-c7a04219-opengl-baseline
+          path: |
+            diagnostic-4900/*.log
+            diagnostic-4900/observations.json
+            diagnostic-4900/s?-m?-*.png
+            diagnostic-4900/s?-m?-*.json
+          if-no-files-found: warn
