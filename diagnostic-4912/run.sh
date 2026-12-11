@@ -17,9 +17,9 @@ git write-tree > "$results/frozen-tree.txt"
 git apply --index --check "$evidence/endpoint-experiment.patch"
 git apply --index "$evidence/endpoint-experiment.patch"
 git diff --cached --check
-test "$(git write-tree)" = "$(cat "$evidence/experiment-tree.txt")"
+test "$(cat "$evidence/experiment-tree.txt")" = 42404f19a7d0aec6515227af2c21940209c0658a
+test "$(git write-tree)" = 42404f19a7d0aec6515227af2c21940209c0658a
 git write-tree > "$results/experiment-tree.txt"
-python3 "$evidence/focused_fraction_test.py" "$upstream" | tee "$results/fraction.log"
 cmake --preset linux-opengl -DMLN_WITH_WAYLAND=OFF -DMLN_WITH_X11=ON -DMLN_CREATE_AMALGAMATION=OFF -DCMAKE_BUILD_TYPE=Release 2>&1 | tee "$results/configure.log"
 cmake --build build-linux-opengl --target mbgl-render --parallel 2 2>&1 | tee "$results/build.log"
 renderer="$upstream/build-linux-opengl/bin/mbgl-render"

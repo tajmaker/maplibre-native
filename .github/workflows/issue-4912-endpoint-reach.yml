@@ -1,13 +1,13 @@
 # Isolated diagnostic with generated glyph fixtures; no SDK source changes.
-name: Native 4912 endpoint reach experiment
+name: Native 4912 endpoint reach construction retry
 on:
   push:
-    branches: [experiment/issue-4912-endpoint-reach]
+    branches: [experiment/issue-4912-endpoint-reach-construction]
 permissions:
   contents: read
 jobs:
   probe:
-    if: github.repository == 'tajmaker/maplibre-native' && github.ref == 'refs/heads/experiment/issue-4912-endpoint-reach'
+    if: github.repository == 'tajmaker/maplibre-native' && github.ref == 'refs/heads/experiment/issue-4912-endpoint-reach-construction'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

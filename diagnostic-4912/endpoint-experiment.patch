@@ -116,10 +116,10 @@ index d8cd471..d77c5ed 100644
  void hideGlyphs(std::size_t numGlyphs, SymbolBucket::DynamicAttributeVector& dynamicVertexArray);
  void addDynamicAttributes(const Point<float>& anchorPoint,
 diff --git a/src/mln/text/collision_index.cpp b/src/mln/text/collision_index.cpp
-index 570c51a..5ae7b85 100644
+index 570c51a..2b8c5fe 100644
 --- a/src/mln/text/collision_index.cpp
 +++ b/src/mln/text/collision_index.cpp
-@@ -215,15 +215,36 @@ std::pair<bool, bool> CollisionIndex::placeLineFeature(
+@@ -215,15 +215,41 @@ std::pair<bool, bool> CollisionIndex::placeLineFeature(
  
      const auto labelPlaneAnchorPoint = project(tileUnitAnchorPoint, labelPlaneMatrix).first;
  
@@ -160,12 +160,17 @@ index 570c51a..5ae7b85 100644
 +                       firstAndLastGlyph->first.tileDistance->lastSegmentTileDistance &&
 +                       firstAndLastGlyph->second.tileDistance->lastSegmentTileDistance;
 +    if (tryExact && !exact) {
-+        firstAndLastGlyph = placeEndpoints(fontScale, false);
++        auto fallback = placeEndpoints(fontScale, false);
++        if (fallback) {
++            firstAndLastGlyph.emplace(std::move(*fallback));
++        } else {
++            firstAndLastGlyph.reset();
++        }
 +    }
  
      bool collisionDetected = false;
      bool inGrid = false;
-@@ -237,7 +258,12 @@ std::pair<bool, bool> CollisionIndex::placeLineFeature(
+@@ -237,7 +263,12 @@ std::pair<bool, bool> CollisionIndex::placeLineFeature(
  
      float firstTileDistance = 0.f;
      float lastTileDistance = 0.f;
